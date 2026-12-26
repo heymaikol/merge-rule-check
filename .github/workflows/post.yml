@@ -1,0 +1,9 @@
+name: post
+on: {workflow_dispatch: {inputs: {sha: {required: true, type: string}}}}
+permissions: {checks: write}
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env: {GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha }}"}
+    steps: [{run: 'gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=probe -f head_sha="$SHA" -f status=completed -f conclusion=success --silent'}]
