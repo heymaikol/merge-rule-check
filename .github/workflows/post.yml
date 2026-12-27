@@ -1,9 +1,39 @@
 name: post
 on: {workflow_dispatch: {inputs: {sha: {required: true, type: string}}}}
-permissions: {checks: write}
+permissions: {}
 jobs:
-  post:
+  reads:  # a token that may only write checks, like the planned Apps
+    permissions: {checks: write}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    env: {GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha }}"}
-    steps: [{run: 'gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=probe -f head_sha="$SHA" -f status=completed -f conclusion=success --silent'}]
+    timeout-minutes: 3
+    env: {GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.sha }}", R: "${{ github.repository }}"}
+    steps:
+      - run: |
+          for p in "pulls/3" "pulls/3/files" "pulls/3/commits" "pulls?state=open" "compare/main...$SHA" "rules/branches/main" "commits/$SHA/check-runs?filter=latest"; do
+            echo "read $p: $(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$R/$p")"; done
+          printf 'PASS %s\nContributors: Opus\n\nLine with  two spaces, *stars*, <b>tags</b> and an umlaut: \xc3\xbc\n\n' "$SHA" > report
+          jq -n --rawfile t report --arg s "$SHA" '{name:"text",head_sha:$s,status:"completed",conclusion:"success",output:{title:"t",summary:"{\"a\": 1}",text:$t}}' > body
+          id=$(gh api "repos/$R/check-runs" --input body --jq .id); gh api "repos/$R/check-runs/$id" > got; jq -rj .output.text got | cmp - report && echo "text comes back unchanged"; jq -r .output.summary got
+          echo "merge with it: $(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$R/pulls/3/merge")"
+  land:  # a token without administration
+    permissions: {checks: write, contents: write, pull-requests: write}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env: {GH_TOKEN: "${{ github.token }}", R: "${{ github.repository }}"}
+    steps:
+      - run: |
+          api() { curl -s -o out -w '%{http_code}' -X "$1" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$R/$2" ${3:+-d "$3"}; }
+          tip() { gh api "repos/$R/pulls/$1" --jq .head.sha; }
+          pr() { gh api "repos/$R/pulls?state=open&head=heymaikol:$1" --jq '.[0].number'; }
+          put() { c=$(api POST check-runs "$(jq -n --arg n "$1" --arg s "$2" --arg c "$3" '{name:$n,head_sha:$s}+(if $c=="open" then {status:"in_progress"} else {status:"completed",conclusion:$c} end)')"); [ "$c" = 201 ] || echo "check $1: $c"; }
+          land() { sleep 4; gh api "repos/$R/pulls/$2" --jq .mergeable >/dev/null; sleep 1; c=$(api PUT "pulls/$2/merge" "{\"sha\":\"$3\",\"merge_method\":\"merge\"}"); echo "$1 -> $c $(jq -r .message out | tr '\n' ' ' | cut -c1-150)"; }
+          A=$(pr four); HA=$(tip $A); B=$(pr five); H3=$(tip 3)
+          put probe $HA success; land "1 no approval" $A $HA
+          put "review one" $HA success; land "2 one approval, the second only faked by a user status" $A $HA
+          put "review two" $HA open; land "3 second approval unfinished" $A $HA
+          put "review two" $HA success; put "review two" $HA failure; land "4 second approval taken back" $A $HA
+          echo "5 change the rule without administration -> $(api PUT rulesets/30589485 '{"enforcement":"disabled"}')"; echo "5b delete it -> $(api DELETE rulesets/30589485)"
+          put "review two" $HA success; land "6 another commit than approved" $A 0d5d6b55d29f6fa7483b12d17b158b9b189e402f; land "7 both approvals" $A $HA
+          for n in probe "review one" "review two"; do put "$n" $H3 success; done; land "8 everything green, but main has moved" 3 $H3
+          old=$(tip $B); api PUT "pulls/$B/update-branch" '{}' >/dev/null; for i in 1 2 3 4 5 6 7 8; do sleep 2; HB=$(tip $B); [ "$HB" != "$old" ] && break; done
+          put probe $HB success; put "review one" $HB success; put "review two" $HB skipped; land "9 second approval says skipped" $B $HB
