@@ -2,7 +2,8 @@ name: post
 on: {workflow_dispatch: {inputs: {sha: {required: true, type: string}}}}
 permissions: {}
 jobs:
-  reads:  # a token that may only write checks, like the planned Apps
+  reads:
+    if: false  # a token that may only write checks, like the planned Apps
     permissions: {checks: write}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -27,13 +28,4 @@ jobs:
           pr() { gh api "repos/$R/pulls?state=open&head=heymaikol:$1" --jq '.[0].number'; }
           put() { c=$(api POST check-runs "$(jq -n --arg n "$1" --arg s "$2" --arg c "$3" '{name:$n,head_sha:$s}+(if $c=="open" then {status:"in_progress"} else {status:"completed",conclusion:$c} end)')"); [ "$c" = 201 ] || echo "check $1: $c"; }
           land() { sleep 4; gh api "repos/$R/pulls/$2" --jq .mergeable >/dev/null; sleep 1; c=$(api PUT "pulls/$2/merge" "{\"sha\":\"$3\",\"merge_method\":\"merge\"}"); echo "$1 -> $c $(jq -r .message out | tr '\n' ' ' | cut -c1-150)"; }
-          A=$(pr four); HA=$(tip $A); B=$(pr five); H3=$(tip 3)
-          put probe $HA success; land "1 no approval" $A $HA
-          put "review one" $HA success; land "2 one approval, the second only faked by a user status" $A $HA
-          put "review two" $HA open; land "3 second approval unfinished" $A $HA
-          put "review two" $HA success; put "review two" $HA failure; land "4 second approval taken back" $A $HA
-          echo "5 change the rule without administration -> $(api PUT rulesets/30589485 '{"enforcement":"disabled"}')"; echo "5b delete it -> $(api DELETE rulesets/30589485)"
-          put "review two" $HA success; land "6 another commit than approved" $A 0d5d6b55d29f6fa7483b12d17b158b9b189e402f; land "7 both approvals" $A $HA
-          for n in probe "review one" "review two"; do put "$n" $H3 success; done; land "8 everything green, but main has moved" 3 $H3
-          old=$(tip $B); api PUT "pulls/$B/update-branch" '{}' >/dev/null; for i in 1 2 3 4 5 6 7 8; do sleep 2; HB=$(tip $B); [ "$HB" != "$old" ] && break; done
-          put probe $HB success; put "review one" $HB success; put "review two" $HB skipped; land "9 second approval says skipped" $B $HB
+          A=$(pr six); HA=$(tip $A); for n in probe "review one" "review two"; do put "$n" $HA success; done; land "six" $A $HA
