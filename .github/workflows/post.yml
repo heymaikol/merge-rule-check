@@ -17,7 +17,7 @@ jobs:
           id=$(gh api "repos/$R/check-runs" --input body --jq .id); gh api "repos/$R/check-runs/$id" > got; jq -rj .output.text got | cmp - report && echo "text comes back unchanged"; jq -r .output.summary got
           echo "merge with it: $(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$R/pulls/3/merge")"
   land:  # a token without administration
-    permissions: {checks: write, contents: write, pull-requests: write}
+    permissions: {actions: write, checks: write, contents: write, deployments: write, issues: write, pull-requests: write}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env: {GH_TOKEN: "${{ github.token }}", R: "${{ github.repository }}"}
@@ -28,4 +28,8 @@ jobs:
           pr() { gh api "repos/$R/pulls?state=open&head=heymaikol:$1" --jq '.[0].number'; }
           put() { c=$(api POST check-runs "$(jq -n --arg n "$1" --arg s "$2" --arg c "$3" '{name:$n,head_sha:$s}+(if $c=="open" then {status:"in_progress"} else {status:"completed",conclusion:$c} end)')"); [ "$c" = 201 ] || echo "check $1: $c"; }
           land() { sleep 4; gh api "repos/$R/pulls/$2" --jq .mergeable >/dev/null; sleep 1; c=$(api PUT "pulls/$2/merge" "{\"sha\":\"$3\",\"merge_method\":\"merge\"}"); echo "$1 -> $c $(jq -r .message out | tr '\n' ' ' | cut -c1-150)"; }
-          A=$(pr six); HA=$(tip $A); for n in probe "review one" "review two"; do put "$n" $HA success; done; land "six" $A $HA
+          echo "change the place -> $(api PUT environments/main-only '{"deployment_branch_policy":null}')"
+          echo "allow another branch -> $(api POST environments/main-only/deployment-branch-policies '{"name":"six"}')"
+          echo "change its word -> $(api PATCH environments/main-only/variables/SYNTHETIC_WORD '{"value":"changed"}')"
+          echo "set a word for the repository -> $(api POST actions/variables '{"name":"REVIEW_STOP","value":"none"}')"
+          echo "a comment -> $(api POST issues/3/comments '{"body":"by a workflow"}')"
