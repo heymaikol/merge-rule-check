@@ -1,0 +1,24 @@
+name: place
+on: {issue_comment: {types: [created]}, workflow_dispatch: {}}
+permissions: {}
+concurrency: {group: "place-${{ github.event.issue.number }}-${{ startsWith(github.event.comment.body, '/decide ') }}-${{ github.ref }}"}
+jobs:
+  decide:
+    if: github.event_name == 'workflow_dispatch' || github.event.issue.pull_request && startsWith(github.event.comment.body, '/decide ') && contains(fromJSON('["OWNER", "COLLABORATOR"]'), github.event.comment.author_association)
+    permissions: {contents: read}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: main-only
+    env: {ASKED: "${{ github.event.comment.body }}", PR: "${{ github.event.issue.number }}", WORD: "${{ vars.SYNTHETIC_WORD }}"}
+    steps:
+      - run: echo "ran from $GITHUB_REF at $GITHUB_SHA by $GITHUB_EVENT_NAME, pull request $PR, asked for '${ASKED#/decide }', the word is '$WORD'"
+      - run: sleep 60
+      - if: always()
+        run: echo "the closing step runs, also after a cancel"
+  without:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env: {WORD: "${{ vars.SYNTHETIC_WORD }}"}
+    steps:
+      - run: echo "without the environment the word is '$WORD'"
